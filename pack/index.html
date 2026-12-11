@@ -16,6 +16,8 @@
   header h1{margin:0;font-size:22px}
   header .sp{flex:1}
   header .pill{background:rgba(255,255,255,.18);border-radius:999px;padding:6px 14px;font-size:14px}
+  #noApp{display:none;background:#d93025;color:#fff;padding:12px 20px;font-size:18px;font-weight:700;line-height:1.45;text-align:center}
+  #noApp small{display:block;font-size:15px;font-weight:400;opacity:.95}
   main{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(320px,1fr);gap:18px;padding:18px 24px;max-width:1500px;margin:auto}
   .card{background:#fff;border-radius:16px;box-shadow:0 2px 10px rgba(0,0,0,.06);padding:16px}
   .card h2{margin:0 0 10px;font-size:17px}
@@ -69,6 +71,7 @@
   <span class="sp"></span>
   <span class="pill" id="pToday">วันนี้แพ็กแล้ว 0 กล่อง</span>
 </header>
+<div id="noApp"></div>
 <main>
   <section class="card">
     <div class="stage">
@@ -985,16 +988,27 @@ $('findOut').addEventListener('click', async e => {
 $('dlgClose').onclick = () => { $('dlgV').pause(); $('dlg').close(); $('scan').focus(); };
 
 /* ---------- ส่ง "แพ็กแล้ว" ให้แอป (ไว้ตัดสต็อกตอนแพ็ก) ---------- */
+function appLinked() { try { return !!(window.opener && !window.opener.closed); } catch (e) { return false; } }
+function renderBanner() {
+  const b = $('noApp'); if (!b) return;
+  if (appLinked()) { b.style.display = 'none'; return; }
+  const n = LS.get('packq', []).length;
+  b.innerHTML = '⚠ หน้านี้ไม่ได้เชื่อมกับแอป — กล่องที่แพ็กจะยังไม่เข้า Sheet และยังไม่ตัดสต็อก' +
+    '<small>ปิดหน้านี้ แล้วเปิดใหม่จากแอป: เมนู รายการพัสดุ → 📦 เปิดหน้าแพ็กของ (และเปิดแท็บแอปค้างไว้ระหว่างแพ็ก)' +
+    (n ? ' · มี ' + n + ' กล่องรอส่ง จะส่งให้เองเมื่อเปิดจากแอป ข้อมูลไม่หาย' : '') + '</small>';
+  b.style.display = 'block';
+}
 function renderSync(state) {
+  renderBanner();
   const n = LS.get('packq', []).length, el = $('pSync');
   if (!n) { el.textContent = state === 'ok' ? '🔗 ส่งข้อมูลแพ็กให้แอปแล้ว' : '🔗 ข้อมูลแพ็กส่งครบ'; return; }
-  el.textContent = window.opener && !window.opener.closed
+  el.textContent = appLinked()
     ? '⏳ กำลังส่งข้อมูลแพ็ก ' + n + ' กล่อง'
     : '⚠ รอส่งข้อมูลแพ็ก ' + n + ' กล่อง — เปิดหน้านี้จากปุ่มในแอป';
 }
 function flushPacks() {
   const q = LS.get('packq', []);
-  if (q.length && window.opener && !window.opener.closed) {
+  if (q.length && appLinked()) {
     try { window.opener.postMessage({ k: 'catamin-packed', items: q.slice(0, 200) }, '*'); } catch (e) { console.warn(e); }
   }
   renderSync();
@@ -1012,6 +1026,7 @@ window.addEventListener('message', e => {
 });
 setTimeout(flushPacks, 1500);
 setInterval(flushPacks, 60000);
+setInterval(renderBanner, 3000);
 renderSync();
 
 window.addEventListener('beforeunload', e => { if (recorder && recorder.state === 'recording') { e.preventDefault(); e.returnValue = ''; } });
