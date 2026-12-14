@@ -60,6 +60,11 @@
   dialog .in{padding:18px}
   dialog video{width:100%;border-radius:10px;background:#000}
   @media (max-width:980px){main{grid-template-columns:1fr}}
+  @media (max-width:600px){main{padding:10px;gap:12px}header{padding:10px 12px}header h1{font-size:18px}.scan{font-size:18px}.now .items{font-size:20px}}
+  .pend{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:8px 0;border-bottom:1px solid #eef2f7}
+  .pend .nm{flex:1;min-width:180px;font-size:14px;word-break:break-all}
+  .pend a.btn{background:var(--teal);color:#fff;font-weight:700;border-radius:10px;padding:10px 16px;text-decoration:none}
+  .pend.done .nm{color:var(--muted)} .pend.done a.btn{background:#eef2f7;color:var(--ink)}
 </style>
 </head>
 <body>
@@ -95,6 +100,13 @@
   </section>
 
   <aside style="display:flex;flex-direction:column;gap:18px">
+    <section class="card" id="pendCard" style="display:none;border:3px solid var(--orange)">
+      <h2>📱 คลิปที่รอเซฟลงโทรศัพท์</h2>
+      <div class="muted" style="margin-bottom:8px">อัดเสร็จแต่ละกล่อง กด <b>💾 เซฟ</b> → เลือก <b>ดาวน์โหลด</b> · คลิปจะอยู่ในแอป <b>ไฟล์ (Files)</b> → โฟลเดอร์ <b>ดาวน์โหลด</b> (หรือโฟลเดอร์ Chrome) · ชื่อไฟล์ = เลขพัสดุ_วันเวลา</div>
+      <div id="pend"></div>
+      <div class="row"><button id="btnPendClear" class="sec">🗑 ล้างคลิปที่เซฟแล้วออกจากรายการ</button></div>
+    </section>
+
     <section class="card">
       <h2>กล่องที่กำลังแพ็ก</h2>
       <div class="now" id="now"><div class="muted">ยิงเลขพัสดุเพื่อเริ่ม</div></div>
@@ -106,7 +118,7 @@
         <button id="btnFolder" class="sec">📁 เลือกโฟลเดอร์เก็บวิดีโอ</button>
         <button id="btnPaste" class="sec">📋 วางรายการเอง (สำรอง)</button>
       </div>
-      <div class="muted" style="margin-top:8px">เลือกโฟลเดอร์ครั้งเดียว ระบบจำไว้ให้ · วิดีโอแยกเป็นโฟลเดอร์ย่อยรายเดือน เช่น 2026-12</div>
+      <div class="muted" id="folderHelp" style="margin-top:8px">เลือกโฟลเดอร์ครั้งเดียว ระบบจำไว้ให้ · วิดีโอแยกเป็นโฟลเดอร์ย่อยรายเดือน เช่น 2026-12</div>
     </section>
 
     <section class="card">
@@ -653,6 +665,11 @@
 const $ = id => document.getElementById(id);
 const cv = $('cv'), ctx = cv.getContext('2d');
 const video = document.createElement('video'); video.muted = true; video.playsInline = true;
+/* โทรศัพท์ / แท็บเล็ต: เลือกโฟลเดอร์ไม่ได้ (ข้อจำกัดของเบราว์เซอร์มือถือ) → เซฟคลิปลงเครื่องแทน */
+const NO_DIR = !window.showDirectoryPicker;
+const IS_IOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const TOUCH = NO_DIR && (IS_IOS || /Android|Mobile/i.test(navigator.userAgent) || navigator.maxTouchPoints > 1);
+const focusScan = () => { if (!TOUCH) $('scan').focus(); };
 const MAX_MIN = 15;              // อัดนานสุดต่อกล่อง (นาที) กันลืมปิด
 let stream = null, recorder = null, chunks = [], cur = null, dirHandle = null, tickTimer = null, cancelled = false;
 
@@ -742,7 +759,7 @@ function fromHash() {
     if (takeList(j)) $('pList').textContent += ' ✓ รับจากแอปแล้ว';
   } catch (e) { console.warn(e); }
   history.replaceState(null, '', location.pathname);
-  $('scan').focus();
+  focusScan();
 }
 fromHash();
 window.addEventListener('hashchange', fromHash);
@@ -756,22 +773,35 @@ $('btnPaste').onclick = async () => {
   } catch (e) {
     alert('ยังไม่ได้รายการ — ในแอปไปที่ พัสดุ แล้วกด "📦 เปิดหน้าแพ็ก" ระบบจะส่งรายการมาให้เอง');
   }
-  $('scan').focus();
+  focusScan();
 };
 
 /* ---------- โฟลเดอร์ ---------- */
 async function loadFolder() {
   try { dirHandle = await idbGet('dir'); } catch (e) {}
   $('pFolder').textContent = dirHandle ? '📁 ' + dirHandle.name : '📁 ยังไม่ได้เลือกโฟลเดอร์ (จะลง Downloads)';
+  if (NO_DIR) {
+    $('pFolder').textContent = '📱 โทรศัพท์: คลิปเซฟลงเครื่อง (ดาวน์โหลด)';
+    $('btnFolder').textContent = '📱 วิธีเซฟคลิปในโทรศัพท์';
+    $('folderHelp').textContent = 'โทรศัพท์เลือกโฟลเดอร์ไม่ได้ ไม่ต้องเลือก อัดได้เลย · เข้าออฟฟิศแล้วค่อยส่งไฟล์เข้าคอมเครื่องแพ็ก ใส่โฟลเดอร์ของเดือนนั้น';
+    $('scan').placeholder = 'พิมพ์เลขพัสดุ แล้วกด ไป';
+    $('scanHelp').textContent = 'พิมพ์เลขพัสดุ = เริ่มอัด · กด ■ หยุดและเซฟ เมื่อแพ็กเสร็จ · พิมพ์กล่องถัดไปเลย = เซฟกล่องเดิมให้อัตโนมัติ';
+  }
 }
 loadFolder();
 $('btnFolder').onclick = async () => {
-  if (!window.showDirectoryPicker) { alert('ใช้ Chrome หรือ Edge นะครับ'); return; }
+  if (NO_DIR) {
+    alert('โทรศัพท์เลือกโฟลเดอร์ไม่ได้ (เป็นข้อจำกัดของโทรศัพท์) — ไม่ต้องเลือก อัดได้เลย\n\n' +
+      (IS_IOS ? 'iPhone: อัดเสร็จ กด 💾 เซฟ ในกล่อง "คลิปที่รอเซฟ" → กด ดาวน์โหลด\nคลิปอยู่ในแอป ไฟล์ (Files) → ดาวน์โหลด (หรือโฟลเดอร์ Chrome)'
+              : 'Android: อัดเสร็จ คลิปลงโฟลเดอร์ Download ให้เอง') +
+      '\n\nเข้าออฟฟิศ: ส่งไฟล์เข้าคอมเครื่องแพ็ก (สาย USB / AirDrop / Google Drive) แล้วลากใส่โฟลเดอร์ของเดือนนั้น เช่น 2026-12\nชื่อไฟล์ = เลขพัสดุ_วันเวลา ค้นหาตอนเคลมได้เหมือนเดิม');
+    return;
+  }
   try {
     dirHandle = await window.showDirectoryPicker({ mode: 'readwrite', id: 'catamin-pack' });
     await idbSet('dir', dirHandle); loadFolder();
   } catch (e) { if (e.name !== 'AbortError') alert(e.message); }
-  $('scan').focus();
+  focusScan();
 };
 async function folderOk() {
   if (!dirHandle) return false;
@@ -808,14 +838,19 @@ async function openCam(deviceId) {
     if (recorder && recorder.state === 'recording') { alert('หยุดอัดก่อนค่อยเปลี่ยนกล้องนะครับ'); return; }
     if (stream) stream.getTracks().forEach(t => t.stop());
     const [w, h] = $('resSel').value.split('x').map(Number);
-    stream = await navigator.mediaDevices.getUserMedia({ video: { deviceId: deviceId ? { exact: deviceId } : undefined, width: { ideal: w }, height: { ideal: h } }, audio: false });
+    stream = await navigator.mediaDevices.getUserMedia({ video: { deviceId: deviceId ? { exact: deviceId } : undefined, facingMode: !deviceId && TOUCH ? { ideal: 'environment' } : undefined, width: { ideal: w }, height: { ideal: h } }, audio: false });
     video.srcObject = stream; await video.play();
     cv.width = w; cv.height = h;
+    if (TOUCH) {   // โทรศัพท์ตั้ง/นอนได้ → ใช้ขนาดภาพจริงจากกล้อง ไม่ให้ภาพยืด
+      for (let i = 0; i < 20 && !video.videoWidth; i++) await new Promise(r => setTimeout(r, 100));
+      if (video.videoWidth) { cv.width = video.videoWidth & ~1; cv.height = video.videoHeight & ~1; }
+      document.querySelector('.stage').style.aspectRatio = cv.width + '/' + cv.height;
+    }
     const s = stream.getVideoTracks()[0].getSettings();
     await listCams(s.deviceId);
     LS.set('cam', { id: s.deviceId, res: $('resSel').value });
     $('btnCam').textContent = '🎥 เปิดกล้องใหม่';
-    $('scan').focus();
+    focusScan();
   } catch (e) { alert('เปิดกล้องไม่ได้: ' + e.message); }
 }
 $('btnCam').onclick = () => openCam($('camSel').value || undefined);
@@ -946,6 +981,10 @@ async function finishRec(c, type, chunks) {
       where = dirHandle.name + '/' + month;
     } catch (e) { console.warn(e); }
   }
+  if (!where && IS_IOS) {
+    await pendAdd(name, blob);
+    where = 'โทรศัพท์ (กด 💾 เซฟ)';
+  }
   if (!where) {
     const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name;
     document.body.appendChild(a); a.click(); a.remove();
@@ -959,8 +998,51 @@ async function finishRec(c, type, chunks) {
   LS.set('packq', q.slice(-2000));
   renderLog(); beep(784, 120, 2); flushPacks();
 }
-$('btnStop').onclick = () => { stopRec(); $('scan').focus(); };
-$('btnCancel').onclick = () => { if (confirm('ยกเลิกคลิปนี้ ไม่เซฟ?')) { cancelled = true; stopRec(); } $('scan').focus(); };
+$('btnStop').onclick = () => { stopRec(); focusScan(); };
+$('btnCancel').onclick = () => { if (confirm('ยกเลิกคลิปนี้ ไม่เซฟ?')) { cancelled = true; stopRec(); } focusScan(); };
+
+/* ---------- iPhone: คลิปรอเซฟลงเครื่อง (ต้องให้คนกดเอง) ---------- */
+const pendUrl = {}, pendFile = {};
+async function pendAdd(name, blob) {
+  await idbSet('clip:' + name, blob);
+  const l = LS.get('pend', []).filter(x => x.name !== name);
+  l.unshift({ name, at: Date.now(), size: blob.size, done: false });
+  LS.set('pend', l);
+  await renderPend();
+}
+async function renderPend() {
+  const l = LS.get('pend', []);
+  $('pendCard').style.display = l.length ? 'block' : 'none';
+  for (const x of l) {
+    if (pendUrl[x.name]) continue;
+    const b = await idbGet('clip:' + x.name);
+    if (b) { pendUrl[x.name] = URL.createObjectURL(b); pendFile[x.name] = new File([b], x.name, { type: b.type || 'video/mp4' }); }
+  }
+  const share = !!(navigator.canShare && l.length && pendFile[l[0].name] && navigator.canShare({ files: [pendFile[l[0].name]] }));
+  const waiting = l.filter(x => !x.done).length;
+  $('pend').innerHTML = (waiting ? `<div class="bad">ยังไม่ได้เซฟ ${waiting} คลิป</div>` : '<div class="ok">เซฟครบแล้ว ✓</div>') + l.map(x => pendUrl[x.name]
+    ? `<div class="pend ${x.done ? 'done' : ''}"><span class="nm">${x.done ? '✓ ' : '🎬 '}${esc(x.name)} <span class="muted">${(x.size / 1048576).toFixed(1)} MB</span></span>
+       <a class="btn" href="${pendUrl[x.name]}" download="${esc(x.name)}" data-sv="${esc(x.name)}">${x.done ? 'เซฟอีกครั้ง' : '💾 เซฟ'}</a>
+       ${share ? `<button class="sec" data-sh="${esc(x.name)}">📤 แชร์ / บันทึกไปยังไฟล์</button>` : ''}</div>`
+    : `<div class="pend done"><span class="nm">⚠ ${esc(x.name)} — ไม่พบไฟล์ในเครื่องแล้ว</span></div>`).join('');
+}
+function pendDone(name) {
+  LS.set('pend', LS.get('pend', []).map(x => x.name === name ? Object.assign(x, { done: true }) : x));
+  setTimeout(renderPend, 800);
+}
+$('pend').addEventListener('click', e => {
+  const sv = e.target.dataset.sv, sh = e.target.dataset.sh;
+  if (sv) pendDone(sv);
+  if (sh && pendFile[sh]) navigator.share({ files: [pendFile[sh]], title: sh }).then(() => pendDone(sh)).catch(() => {});
+});
+$('btnPendClear').onclick = async () => {
+  const l = LS.get('pend', []), keep = l.filter(x => !x.done);
+  if (keep.length === l.length) { alert('ยังไม่มีคลิปที่เซฟแล้ว'); return; }
+  if (!confirm('ล้างคลิปที่กดเซฟแล้วออกจากรายการ?\n(ตรวจในแอป ไฟล์ ก่อนว่ามีคลิปครบ)')) return;
+  for (const x of l) if (x.done) { await idbSet('clip:' + x.name, null); if (pendUrl[x.name]) URL.revokeObjectURL(pendUrl[x.name]); delete pendUrl[x.name]; delete pendFile[x.name]; }
+  LS.set('pend', keep); renderPend();
+};
+renderPend();
 
 /* ---------- เครื่องยิงบาร์โค้ด ---------- */
 keyFix($('scan')); keyFix($('findIn'));
@@ -977,7 +1059,7 @@ $('scan').addEventListener('keydown', async e => {
   if (dup && !confirm(`เลข ${code} เคยอัดไปแล้วเมื่อ ${stamp(new Date(dup.at))}\nจะอัดซ้ำอีกคลิปไหม?`)) return;
   startRec(code);
 });
-document.addEventListener('click', e => { if (!['INPUT', 'SELECT', 'BUTTON', 'VIDEO'].includes(e.target.tagName)) $('scan').focus(); });
+document.addEventListener('click', e => { if (!['INPUT', 'SELECT', 'BUTTON', 'VIDEO'].includes(e.target.tagName)) focusScan(); });
 
 /* ---------- รายการวันนี้ ---------- */
 function renderLog() {
@@ -991,7 +1073,7 @@ $('log').addEventListener('click', e => {
   const at = e.target.dataset.del; if (!at) return;
   const x = LS.get('log', []).find(r => String(r.at) === at);
   if (!x || !confirm(`ลบ ${x.t} ออกจากรายการ?\n(ไฟล์วิดีโอยังอยู่ในโฟลเดอร์ ลบเองได้ถ้าไม่ต้องการ)`)) return;
-  LS.set('log', LS.get('log', []).filter(r => String(r.at) !== at)); renderLog(); $('scan').focus();
+  LS.set('log', LS.get('log', []).filter(r => String(r.at) !== at)); renderLog(); focusScan();
 });
 $('btnCsv').onclick = () => {
   const rows = LS.get('log', []);
@@ -1032,7 +1114,7 @@ $('findOut').addEventListener('click', async e => {
   $('dlgT').textContent = found[i].name; $('dlgV').src = URL.createObjectURL(f);
   $('dlg').showModal(); $('dlgV').play();
 });
-$('dlgClose').onclick = () => { $('dlgV').pause(); $('dlg').close(); $('scan').focus(); };
+$('dlgClose').onclick = () => { $('dlgV').pause(); $('dlg').close(); focusScan(); };
 
 /* ---------- ส่ง "แพ็กแล้ว" ให้แอป (ไว้ตัดสต็อกตอนแพ็ก) ---------- */
 function appLinked() { try { return !!(window.opener && !window.opener.closed); } catch (e) { return false; } }
@@ -1078,7 +1160,7 @@ renderSync();
 
 window.addEventListener('beforeunload', e => { if (recorder && recorder.state === 'recording') { e.preventDefault(); e.returnValue = ''; } });
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
-$('scan').focus();
+focusScan();
 </script>
 </body>
 </html>
