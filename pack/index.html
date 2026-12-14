@@ -982,6 +982,7 @@ async function finishRec(c, type, chunks) {
       where = dirHandle.name + '/' + month;
     } catch (e) { console.warn(e); }
   }
+  if (!blob.size) { beep(220, 400); alert('คลิปนี้ไม่มีภาพ (อัดไม่สำเร็จ) — ไม่ได้เซฟ ลองอัดกล่องนี้ใหม่อีกครั้ง'); return; }
   if (!where && IS_IOS) {
     await pendAdd(name, blob);
     where = 'โทรศัพท์ (กด 💾 เซฟ)';
@@ -1024,15 +1025,27 @@ async function renderPend() {
   $('pend').innerHTML = (waiting ? `<div class="bad">ยังไม่ได้เซฟ ${waiting} คลิป</div>` : '<div class="ok">เซฟครบแล้ว ✓</div>') + l.map(x => pendUrl[x.name]
     ? `<div class="pend ${x.done ? 'done' : ''}"><span class="nm">${x.done ? '✓ ' : '🎬 '}${esc(x.name)} <span class="muted">${(x.size / 1048576).toFixed(1)} MB</span></span>
        <a class="btn" href="${pendUrl[x.name]}" download="${esc(x.name)}" data-sv="${esc(x.name)}">${x.done ? 'เซฟอีกครั้ง' : '💾 เซฟ'}</a>
-       ${share ? `<button class="sec" data-sh="${esc(x.name)}">📤 แชร์ / บันทึกไปยังไฟล์</button>` : ''}</div>`
-    : `<div class="pend done"><span class="nm">⚠ ${esc(x.name)} — ไม่พบไฟล์ในเครื่องแล้ว</span></div>`).join('');
+       ${share ? `<button class="sec" data-sh="${esc(x.name)}">📤 แชร์ / บันทึกไปยังไฟล์</button>` : ''}
+       <button class="sec" data-del="${esc(x.name)}">🗑 ลบ</button></div>`
+    : `<div class="pend done"><span class="nm">⚠ ${esc(x.name)} — ไม่พบไฟล์ในเครื่องแล้ว</span><button class="sec" data-del="${esc(x.name)}">🗑 ลบ</button></div>`).join('');
+}
+async function pendDel(name) {
+  const x = LS.get('pend', []).find(r => r.name === name);
+  if (!x) return;
+  if (!confirm((x.done ? 'ลบ ' : 'ลบคลิปนี้ทิ้ง โดยไม่เซฟ?\n') + name + (x.done ? ' ออกจากรายการ?' : '\n\nลบแล้วกู้คืนไม่ได้'))) return;
+  await idbSet('clip:' + name, null);
+  if (pendUrl[name]) URL.revokeObjectURL(pendUrl[name]);
+  delete pendUrl[name]; delete pendFile[name];
+  LS.set('pend', LS.get('pend', []).filter(r => r.name !== name));
+  renderPend();
 }
 function pendDone(name) {
   LS.set('pend', LS.get('pend', []).map(x => x.name === name ? Object.assign(x, { done: true }) : x));
   setTimeout(renderPend, 800);
 }
 $('pend').addEventListener('click', e => {
-  const sv = e.target.dataset.sv, sh = e.target.dataset.sh;
+  const sv = e.target.dataset.sv, sh = e.target.dataset.sh, del = e.target.dataset.del;
+  if (del) { pendDel(del); return; }
   if (sv) pendDone(sv);
   if (sh && pendFile[sh]) navigator.share({ files: [pendFile[sh]], title: sh }).then(() => pendDone(sh)).catch(() => {});
 });
