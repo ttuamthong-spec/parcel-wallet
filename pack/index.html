@@ -866,7 +866,8 @@ $('resSel').onchange = () => { if (stream) openCam($('camSel').value); };
 })();
 
 /* ---------- อัดวิดีโอ ---------- */
-/* อัดเป็น MP4 มาตรฐาน (H.264) ด้วย WebCodecs → เปิดได้ทุกโปรแกรม กรอดูได้ · ใช้ไม่ได้ค่อยกลับไปใช้ MediaRecorder */
+/* iPhone ไม่ส่งความยาวเฟรมมา (duration = null) → ใส่ให้เอง 40ms/เฟรม (25fps)
+   อัดเป็น MP4 มาตรฐาน (H.264) ด้วย WebCodecs → เปิดได้ทุกโปรแกรม กรอดูได้ · ใช้ไม่ได้ค่อยกลับไปใช้ MediaRecorder */
 let wcCodec = null;
 (async () => {
   try {
@@ -884,7 +885,7 @@ function makeMp4Recorder(canvas, bps) {
     const target = new Mp4Muxer.ArrayBufferTarget();
     const mux = new Mp4Muxer.Muxer({ target, video: { codec: 'avc', width: w, height: h, frameRate: 25 }, fastStart: 'in-memory', firstTimestampBehavior: 'offset' });
     let failed = null;
-    const enc = new VideoEncoder({ output: (c, m) => { try { mux.addVideoChunk(c, m); } catch (e) { failed = e; } }, error: e => { failed = e; console.warn('encoder', e); } });
+    const enc = new VideoEncoder({ output: (c, m) => { try { const d = new Uint8Array(c.byteLength); c.copyTo(d); mux.addVideoChunkRaw(d, c.type, Math.max(0, c.timestamp || 0), c.duration > 0 ? c.duration : 40000, m); } catch (e) { failed = e; } }, error: e => { failed = e; console.warn('encoder', e); } });
     enc.configure({ codec: wcCodec, width: w, height: h, bitrate: bps, framerate: 25 });
     let iv = null, t0 = 0, n = 0;
     const rec = { state: 'inactive', mimeType: 'video/mp4', onstop: null, ondataavailable: null };
