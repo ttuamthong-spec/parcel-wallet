@@ -668,7 +668,7 @@ const video = document.createElement('video'); video.muted = true; video.playsIn
 /* โทรศัพท์ / แท็บเล็ต: เลือกโฟลเดอร์ไม่ได้ (ข้อจำกัดของเบราว์เซอร์มือถือ) → เซฟคลิปลงเครื่องแทน */
 const NO_DIR = !window.showDirectoryPicker;
 const IS_IOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-const TOUCH = NO_DIR && (IS_IOS || /Android|Mobile/i.test(navigator.userAgent) || navigator.maxTouchPoints > 1);
+const TOUCH = IS_IOS || /Android|Mobile/i.test(navigator.userAgent) || (NO_DIR && navigator.maxTouchPoints > 1);
 const focusScan = () => { if (!TOUCH) $('scan').focus(); };
 const MAX_MIN = 15;              // อัดนานสุดต่อกล่อง (นาที) กันลืมปิด
 let stream = null, recorder = null, chunks = [], cur = null, dirHandle = null, tickTimer = null, cancelled = false;
@@ -814,7 +814,15 @@ async function folderOk() {
 /* ---------- กล้อง ---------- */
 function drawOverlay() {
   if (!stream) { ctx.fillStyle = '#111'; ctx.fillRect(0, 0, cv.width, cv.height); ctx.fillStyle = '#888'; ctx.font = '28px sans-serif'; ctx.fillText('กด "🎥 เปิดกล้อง"', 40, 60); return; }
-  if (video.readyState >= 2) ctx.drawImage(video, 0, 0, cv.width, cv.height);
+  if (video.readyState >= 2) {
+    const vw = video.videoWidth, vh = video.videoHeight;
+    // ภาพกล้องเปลี่ยนแนว (หมุนโทรศัพท์ / Android ส่งขนาดมาช้า) → ปรับขนาดภาพให้ตรงกล้อง ถ้ายังไม่ได้อัด
+    if (vw && vh && Math.abs(vw / vh - cv.width / cv.height) > 0.02 && !(recorder && recorder.state === 'recording')) fitStage(vw, vh);
+    // วาดแบบรักษาสัดส่วนเสมอ (ไม่ยืด) — ถ้าสัดส่วนไม่ตรงจะมีขอบดำแทน
+    const k = Math.min(cv.width / (vw || cv.width), cv.height / (vh || cv.height)), dw = (vw || cv.width) * k, dh = (vh || cv.height) * k;
+    if (dw < cv.width - 1 || dh < cv.height - 1) { ctx.fillStyle = '#000'; ctx.fillRect(0, 0, cv.width, cv.height); }
+    ctx.drawImage(video, (cv.width - dw) / 2, (cv.height - dh) / 2, dw, dh);
+  }
   const lines = cur ? ['เลขพัสดุ ' + cur.code, stamp(new Date())] : ['พร้อมแพ็ก', stamp(new Date())];
   if (cur && cur.items) lines.splice(1, 0, cur.items.slice(0, 48));
   const fs = Math.round(cv.height / 24);
@@ -827,6 +835,10 @@ function drawOverlay() {
   lines.forEach((l, i) => ctx.fillText(l, fs * 1.2, y0 + fs * 1.25 + i * fs * 1.3));
 }
 setInterval(drawOverlay, 1000 / 25);
+function fitStage(vw, vh) {
+  cv.width = vw & ~1; cv.height = vh & ~1;
+  document.querySelector('.stage').style.aspectRatio = cv.width + '/' + cv.height;
+}
 
 async function listCams(sel) {
   const devs = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput');
@@ -841,11 +853,9 @@ async function openCam(deviceId) {
     stream = await navigator.mediaDevices.getUserMedia({ video: { deviceId: deviceId ? { exact: deviceId } : undefined, facingMode: !deviceId && TOUCH ? { ideal: 'environment' } : undefined, width: { ideal: w }, height: { ideal: h } }, audio: false });
     video.srcObject = stream; await video.play();
     cv.width = w; cv.height = h;
-    if (TOUCH) {   // โทรศัพท์ตั้ง/นอนได้ → ใช้ขนาดภาพจริงจากกล้อง ไม่ให้ภาพยืด
-      for (let i = 0; i < 20 && !video.videoWidth; i++) await new Promise(r => setTimeout(r, 100));
-      if (video.videoWidth) { cv.width = video.videoWidth & ~1; cv.height = video.videoHeight & ~1; }
-      document.querySelector('.stage').style.aspectRatio = cv.width + '/' + cv.height;
-    }
+    // ใช้ขนาดภาพจริงจากกล้องทุกเครื่อง (โทรศัพท์ตั้ง/นอน, Android, กล้อง USB) → ภาพไม่ยืด
+    for (let i = 0; i < 20 && !video.videoWidth; i++) await new Promise(r => setTimeout(r, 100));
+    if (video.videoWidth) fitStage(video.videoWidth, video.videoHeight);
     const s = stream.getVideoTracks()[0].getSettings();
     await listCams(s.deviceId);
     LS.set('cam', { id: s.deviceId, res: $('resSel').value });
