@@ -61,6 +61,14 @@
   dialog video{width:100%;border-radius:10px;background:#000}
   @media (max-width:980px){main{grid-template-columns:1fr}}
   @media (max-width:600px){main{padding:10px;gap:12px}header{padding:10px 12px}header h1{font-size:18px}.scan{font-size:18px}.now .items{font-size:20px}}
+  #waitBox{margin-top:14px;border-top:1px solid #eef2f7;padding-top:12px}
+  .waitHead{display:flex;flex-wrap:wrap;gap:6px;align-items:baseline;margin-bottom:8px}
+  #waitQ{width:100%;padding:10px 12px;border:1px solid #d7dee8;border-radius:10px;font-size:15px;margin-bottom:8px}
+  #waitList{max-height:46vh;overflow:auto;display:flex;flex-direction:column;gap:6px}
+  .wItem{display:flex;gap:10px;align-items:center;text-align:left;width:100%;padding:12px;border:1px solid #e3e8ef;border-radius:12px;background:#fff;cursor:pointer;font:inherit;color:inherit}
+  .wItem:hover{border-color:var(--teal)} .wItem.on{border:2px solid #e53935;background:#fff5f5}
+  .wItem .w1{flex:1;min-width:0} .wItem .wn{font-weight:700} .wItem .wi{font-size:13px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .wItem .wt{font-family:monospace;font-weight:700;font-size:16px;background:#eef2f7;border-radius:8px;padding:4px 8px}
   .pend{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:8px 0;border-bottom:1px solid #eef2f7}
   .pend .nm{flex:1;min-width:180px;font-size:14px;word-break:break-all}
   .pend a.btn{background:var(--teal);color:#fff;font-weight:700;border-radius:10px;padding:10px 16px;text-decoration:none}
@@ -96,6 +104,11 @@
         <option value="854x480">480p (ไฟล์เล็ก)</option>
         <option value="1920x1080">1080p (ไฟล์ใหญ่)</option>
       </select>
+    </div>
+    <div id="waitBox">
+      <div class="waitHead"><b>📦 กล่องที่รอแพ็ก</b> <span class="muted">แตะกล่องไหน = เริ่มอัดกล่องนั้น · แตะกล่องถัดไป = เซฟกล่องเดิมให้เอง</span></div>
+      <input id="waitQ" placeholder="🔎 ค้นหาชื่อผู้รับ / สินค้า / เลขท้าย" autocomplete="off">
+      <div id="waitList"></div>
     </div>
   </section>
 
@@ -740,6 +753,7 @@ function findPack(code) {
   return pack.items.find(x => clean(x.t) === c) || null;
 }
 function renderPill() {
+  setTimeout(() => { try { renderWait(); } catch (e) {} }, 0);
   const n = pack.items.length;
   $('pList').textContent = n ? `📋 รายการจากแอป ${n} กล่อง · อัปเดต ${stamp(new Date(pack.at)).slice(0, 16)}` : '📋 ยังไม่มีรายการจากแอป';
 }
@@ -1011,7 +1025,7 @@ async function finishRec(c, type, chunks) {
   renderLog(); beep(784, 120, 2); flushPacks();
 }
 $('btnStop').onclick = () => { stopRec(); focusScan(); };
-$('btnCancel').onclick = () => { if (confirm('ยกเลิกคลิปนี้ ไม่เซฟ?')) { cancelled = true; stopRec(); } focusScan(); };
+$('btnCancel').onclick = () => { if (confirm('ยกเลิกคลิปนี้ ไม่เซฟ?')) { cancelled = true; stopRec(); setTimeout(renderWait, 1500); } focusScan(); };
 
 /* ---------- iPhone: คลิปรอเซฟลงเครื่อง (ต้องให้คนกดเอง) ---------- */
 const pendUrl = {}, pendFile = {};
@@ -1074,6 +1088,11 @@ $('scan').addEventListener('keydown', async e => {
   if (e.key !== 'Enter') return;
   e.preventDefault();
   const code = clean($('scan').value); $('scan').value = '';
+  await goCode(code);
+});
+/* ยิงบาร์โค้ด / พิมพ์เลข / แตะจากรายการ → ใช้ขั้นตอนเดียวกัน */
+async function goCode(code) {
+  code = clean(code);
   if (!code) return;
   const recording = recorder && recorder.state === 'recording';
   if (recording && cur && (code === cur.code || code === 'ปิด' || code === 'END')) { await stopRec(); return; }
@@ -1082,11 +1101,37 @@ $('scan').addEventListener('keydown', async e => {
   const dup = LS.get('log', []).find(x => x.t === code);
   if (dup && !confirm(`เลข ${code} เคยอัดไปแล้วเมื่อ ${stamp(new Date(dup.at))}\nจะอัดซ้ำอีกคลิปไหม?`)) return;
   startRec(code);
-});
+  renderWait();
+}
 document.addEventListener('click', e => { if (!['INPUT', 'SELECT', 'BUTTON', 'VIDEO'].includes(e.target.tagName)) focusScan(); });
+
+/* ---------- กล่องที่รอแพ็ก: แตะเพื่อเริ่มอัด (ไม่ต้องพิมพ์เลข) ---------- */
+function renderWait() {
+  const box = $('waitList'); if (!box) return;
+  const done = {}; LS.get('log', []).forEach(x => { done[clean(x.t)] = 1; });
+  const q = ($('waitQ').value || '').trim().toLowerCase();
+  const curCode = cur && recorder && recorder.state === 'recording' ? cur.code : '';
+  const rows = (pack.items || []).filter(x => x && x.t && (!done[clean(x.t)] || clean(x.t) === curCode)).map(x => {
+    const sp = splitDesc(x.d); return { t: clean(x.t), who: x.n || sp.who || '', items: sp.items || '', c: x.c || '' };
+  }).filter(r => !q || (r.who + ' ' + r.items + ' ' + r.t).toLowerCase().includes(q));
+  if (!(pack.items || []).length) { box.innerHTML = '<div class="muted">ยังไม่มีรายการ — เปิดหน้าแพ็กจากปุ่ม "📦 เปิดหน้าแพ็กของ" ในแอป ระบบจะส่งรายการกล่องมาให้</div>'; return; }
+  if (!rows.length) { box.innerHTML = '<div class="ok">' + (q ? 'ไม่พบกล่องที่ค้นหา' : 'แพ็กครบทุกกล่องในรายการแล้ว ✓') + '</div>'; return; }
+  box.innerHTML = rows.map(r => `<button type="button" class="wItem${r.t === curCode ? ' on' : ''}" data-t="${esc(r.t)}">
+    <span class="w1"><span class="wn">${r.t === curCode ? '● กำลังอัด · ' : ''}${esc(r.who || 'ไม่มีชื่อผู้รับ')}</span>
+    <div class="wi">${esc(r.items || '—')}${r.c ? ' · ' + esc(r.c) : ''}</div></span>
+    <span class="wt">…${esc(r.t.slice(-4))}</span></button>`).join('');
+}
+$('waitList').addEventListener('click', e => {
+  const b = e.target.closest('.wItem'); if (!b) return;
+  const t = b.dataset.t, curCode = cur && recorder && recorder.state === 'recording' ? cur.code : '';
+  if (t === curCode) return;   // กำลังอัดกล่องนี้อยู่แล้ว
+  goCode(t);
+});
+$('waitQ').addEventListener('input', renderWait);
 
 /* ---------- รายการวันนี้ ---------- */
 function renderLog() {
+  try { renderWait(); } catch (e) { console.warn(e); }
   const today = ymd(new Date());
   const rows = LS.get('log', []).filter(x => x.day === today);
   $('pToday').textContent = `วันนี้แพ็กแล้ว ${rows.length} กล่อง`;
