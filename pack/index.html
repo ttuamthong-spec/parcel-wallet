@@ -103,6 +103,11 @@
   .wItem.done .go{background:#e2e8f0;color:var(--muted)}
   .wItem.on .go{background:var(--red)}
   .empty{text-align:center;padding:18px 8px}
+  .wRow{display:flex;flex-direction:column;gap:4px}
+  .wSkip{align-self:flex-end;background:transparent;color:var(--muted);font-weight:600;font-size:14px;padding:6px 12px;border:1px dashed #cbd5e1;border-radius:10px}
+  .wSkip:hover{background:#f1f5f9;color:var(--ink)}
+  .wItem.nc{border-left-color:#94a3b8}
+  .wItem.nc .wst{color:#475569}
   /* ส่วนเสริม (พับได้) */
   details.card{padding:0}
   details.card>summary{list-style:none;cursor:pointer;padding:14px;font-weight:800;font-size:16px;display:flex;align-items:center;gap:8px}
@@ -1190,7 +1195,8 @@ async function goCode(code) {
   if (code === 'ปิด' || code === 'END') return;
   const dup = LS.get('log', []).find(x => x.t === code), it = findPack(code);
   const prev = dup ? dup.at : (it && +it.p ? +it.p : 0);
-  if (prev && !confirm(`เลข ${code} แพ็กไปแล้วเมื่อ ${stamp(new Date(prev))}\nจะอัดซ้ำอีกคลิปไหม?`)) return;
+  const wasNc = dup ? !!dup.nc : !!(it && it.nc);
+  if (prev && !confirm(wasNc ? `กล่อง ${code} กดไว้ว่า "ส่งแล้ว · ไม่ได้อัดคลิป"\nจะอัดคลิปกล่องนี้ตอนนี้ไหม?` : `เลข ${code} แพ็กไปแล้วเมื่อ ${stamp(new Date(prev))}\nจะอัดซ้ำอีกคลิปไหม?`)) return;
   if (!prev && it && +it.x && !confirm(`Shopee รับพัสดุ ${code} ไปแล้ว\nยังจะอัดคลิปกล่องนี้ไหม?`)) return;
   startRec(code);
   renderWait();
@@ -1206,11 +1212,40 @@ function whenTxt(ms) {
   return ymd(d) === ymd(t) ? 'วันนี้ ' + hm(ms) : ymd(d) === ymd(y) ? 'เมื่อวาน ' + hm(ms) : dShort(ms) + ' ' + hm(ms);
 }
 /* สถานะแพ็ก: จากเครื่องนี้ + จากแอป (แพ็กจากเครื่องอื่น) + Shopee รับพัสดุแล้ว */
+const NC_FILE = 'ไม่ได้อัดคลิป (กดส่งแล้ว)';
 function packedInfo() {
-  const m = {};
-  (pack.items || []).forEach(x => { if (!x || !x.t) return; const t = clean(x.t); if (+x.p) m[t] = { at: +x.p, src: 'app' }; else if (+x.x) m[t] = { at: 0, src: 'ship' }; });
-  LS.get('log', []).forEach(x => { const t = clean(x.t); if (!m[t] || m[t].src === 'ship' || x.at > m[t].at) m[t] = { at: x.at, src: 'here' }; });
+  const m = {}, un = LS.get('unnc', {});
+  (pack.items || []).forEach(x => {
+    if (!x || !x.t) return; const t = clean(x.t);
+    if (+x.p && !(x.nc && un[t])) m[t] = { at: +x.p, src: x.nc ? 'nc' : 'app' }; else if (+x.x) m[t] = { at: 0, src: 'ship' };
+  });
+  LS.get('log', []).forEach(x => { const t = clean(x.t); if (!m[t] || m[t].src === 'ship' || x.at > m[t].at) m[t] = { at: x.at, src: x.nc ? 'nc' : 'here' }; });
   return m;
+}
+/* ส่งไปแล้วแต่ไม่ได้อัดคลิป → ย้ายไปแท็บ แพ็กแล้ว (บันทึกเข้าแอปด้วย ทุกเครื่องเห็นตรงกัน) */
+function markSent(t) {
+  const it = findPack(t), sp = it ? splitDesc(it.d) : { items: '', who: '' }, who = it && it.n ? it.n : sp.who;
+  if (!confirm(`ยืนยัน: กล่องเลขท้าย ${t.slice(-4)}${who ? ' (' + who + ')' : ''} ส่งไปแล้ว แต่ไม่ได้อัดคลิป?\n\nกล่องนี้จะย้ายไปแท็บ "แพ็กแล้ว"\nถ้าลูกค้าเคลม จะไม่มีวิดีโอให้ดู`)) return;
+  const now = Date.now();
+  const un = LS.get('unnc', {}); delete un[t]; LS.set('unnc', un);
+  LS.set('unq', LS.get('unq', []).filter(x => x !== t));
+  const log = LS.get('log', []);
+  log.unshift({ day: ymd(new Date(now)), at: now, t, items: sp.items, who, sec: 0, file: '', where: 'ไม่ได้อัดคลิป', found: !!it, nc: 1 });
+  LS.set('log', log.slice(0, 3000));
+  const q = LS.get('packq', []);
+  q.push({ id: t + '_' + now, t, at: now, sec: 0, file: NC_FILE, items: (sp.items || '').slice(0, 200) });
+  LS.set('packq', q.slice(-2000));
+  renderLog(); beep(660, 120); flushPacks();
+}
+function unmarkSent(t) {
+  if (!confirm(`ย้อนกล่องเลขท้าย ${t.slice(-4)} กลับไปแท็บ "รอแพ็ก"?`)) return;
+  LS.set('log', LS.get('log', []).filter(x => !(x.nc && clean(x.t) === t)));
+  LS.set('packq', LS.get('packq', []).filter(x => !(x.t === t && x.file === NC_FILE)));
+  const u = LS.get('unq', []); if (!u.includes(t)) u.push(t); LS.set('unq', u);
+  const un = LS.get('unnc', {}); un[t] = Date.now();
+  Object.keys(un).forEach(k => { if (Date.now() - un[k] > 40 * 86400000) delete un[k]; });
+  LS.set('unnc', un);
+  wTab = 'todo'; renderLog(); flushPacks();
 }
 let wTab = 'todo';
 function renderWait() {
@@ -1232,14 +1267,16 @@ function renderWait() {
   if (!rows.length) { box.innerHTML = '<div class="empty ' + (q ? 'muted' : 'ok') + '">' + (q ? 'ไม่พบกล่องที่ค้นหา' : wTab === 'todo' ? '🎉 แพ็กครบทุกกล่องในรายการแล้ว' : 'ยังไม่มีกล่องที่แพ็กแล้ว') + '</div>'; return; }
   const card = r => {
     const on = r.t === curCode;
-    const st = on ? '● กำลังอัดกล่องนี้' : r.pk ? (r.pk.src === 'ship' ? '🚚 Shopee รับพัสดุไปแล้ว (ไม่ได้อัดคลิป)' : '✅ แพ็กแล้ว ' + whenTxt(r.pk.at)) : '🟠 รอแพ็ก';
+    const st = on ? '● กำลังอัดกล่องนี้' : r.pk ? (r.pk.src === 'ship' ? '🚚 Shopee รับพัสดุไปแล้ว (ไม่ได้อัดคลิป)' : r.pk.src === 'nc' ? '🚚 ส่งแล้ว · ไม่มีคลิป (กดเมื่อ ' + whenTxt(r.pk.at) + ')' : '✅ แพ็กแล้ว ' + whenTxt(r.pk.at)) : '🟠 รอแพ็ก';
     const name = r.who || (r.c ? 'พัสดุ ' + r.c : 'ไม่ระบุชื่อผู้รับ');
     const meta = [r.c, r.a ? 'วันที่ ' + dShort(r.a) : ''].filter(Boolean).join(' · ');
-    const go = on ? 'แพ็กเสร็จแล้ว กดปุ่ม ✓ แพ็กเสร็จ · เซฟคลิป' : r.pk ? 'แตะ = อัดซ้ำอีกคลิป' : rec ? '▶ แตะ = เซฟกล่องเดิม แล้วเริ่มอัดกล่องนี้' : '▶ แตะเพื่อเริ่มอัดกล่องนี้';
-    return `<button type="button" class="wItem${on ? ' on' : r.pk ? ' done' : ''}" data-t="${esc(r.t)}">
+    const go = on ? 'แพ็กเสร็จแล้ว กดปุ่ม ✓ แพ็กเสร็จ · เซฟคลิป' : r.pk ? (r.pk.src === 'nc' ? 'แตะ = อัดคลิปกล่องนี้ตอนนี้' : 'แตะ = อัดซ้ำอีกคลิป') : rec ? '▶ แตะ = เซฟกล่องเดิม แล้วเริ่มอัดกล่องนี้' : '▶ แตะเพื่อเริ่มอัดกล่องนี้';
+    const extra = on ? '' : !r.pk ? `<button type="button" class="wSkip" data-skip="${esc(r.t)}">ส่งไปแล้ว · ไม่ได้อัดคลิป</button>`
+      : r.pk.src === 'nc' ? `<button type="button" class="wSkip" data-undo="${esc(r.t)}">↩ ย้อนกลับไปรอแพ็ก</button>` : '';
+    return `<div class="wRow"><button type="button" class="wItem${on ? ' on' : r.pk ? ' done' + (r.pk.src === 'nc' ? ' nc' : '') : ''}" data-t="${esc(r.t)}">
       <span class="wst">${st}</span><span class="wn">${esc(name)}</span>
       <span class="wi">${esc(r.items || '—')}</span><span class="wm">${esc(meta)}</span>
-      <span class="wt"><small>เลขท้าย</small>${esc(r.t.slice(-4))}</span><span class="go">${go}</span></button>`;
+      <span class="wt"><small>เลขท้าย</small>${esc(r.t.slice(-4))}</span><span class="go">${go}</span></button>${extra}</div>`;
   };
   let html = '';
   if (wTab === 'todo') {
@@ -1255,6 +1292,9 @@ function renderWait() {
 }
 $('seg').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; wTab = b.dataset.f; renderWait(); });
 $('waitList').addEventListener('click', async e => {
+  const sk = e.target.closest('[data-skip]'), ud = e.target.closest('[data-undo]');
+  if (sk) { markSent(sk.dataset.skip); return; }
+  if (ud) { unmarkSent(ud.dataset.undo); return; }
   const b = e.target.closest('.wItem'); if (!b) return;
   const t = b.dataset.t, curCode = cur && recorder && recorder.state === 'recording' ? cur.code : '';
   if (t === curCode) { $('now').scrollIntoView({ behavior: 'smooth', block: 'center' }); return; }
@@ -1269,7 +1309,7 @@ function renderLog() {
   try { renderWait(); } catch (e) { console.warn(e); }
   const today = ymd(new Date());
   const rows = LS.get('log', []).filter(x => x.day === today);
-  const pk = packedInfo(); $('pToday').textContent = `วันนี้แพ็ก ${Object.values(pk).filter(v => v.src !== 'ship' && v.at && ymd(new Date(v.at)) === today).length} กล่อง`;
+  const pk = packedInfo(); $('pToday').textContent = `วันนี้แพ็ก ${Object.values(pk).filter(v => v.src !== 'ship' && v.src !== 'nc' && v.at && ymd(new Date(v.at)) === today).length} กล่อง`;
   $('log').innerHTML = rows.map(x => `<tr><td>${stamp(new Date(x.at)).slice(-8, -3)}</td><td>${esc(x.t)} ${x.found ? '' : '<span class="tag no">ไม่อยู่ในรายการ</span>'}</td><td>${esc((x.items || '').slice(0, 40))}</td><td>${dur(x.sec)}</td><td><button class="sec" data-del="${x.at}" title="ลบออกจากรายการ" style="padding:2px 8px">✕</button></td></tr>`).join('') || '<tr><td colspan="5" class="muted">ยังไม่มี</td></tr>';
 }
 renderLog();
@@ -1344,6 +1384,10 @@ function flushPacks() {
   if (q.length && appLinked()) {
     try { window.opener.postMessage({ k: 'catamin-packed', items: q.slice(0, 200) }, '*'); } catch (e) { console.warn(e); }
   }
+  const u = LS.get('unq', []);
+  if (u.length && appLinked()) {
+    try { window.opener.postMessage({ k: 'catamin-unpack', items: u.slice(0, 100) }, '*'); } catch (e) { console.warn(e); }
+  }
   renderSync();
 }
 window.addEventListener('message', e => {
@@ -1351,6 +1395,7 @@ window.addEventListener('message', e => {
   try { host = new URL(e.origin).hostname; } catch (_) {}
   if (!/\.googleusercontent\.com$/.test(host)) return;
   const d = e.data || {};
+  if (d.k === 'catamin-unpack-ack' && Array.isArray(d.ids)) { const dn = {}; d.ids.forEach(x => { dn[x] = 1; }); LS.set('unq', LS.get('unq', []).filter(x => !dn[x])); return; }
   if (d.k !== 'catamin-packed-ack' || !Array.isArray(d.ids)) return;
   const done = {}; d.ids.forEach(id => { done[id] = 1; });
   LS.set('packq', LS.get('packq', []).filter(x => !done[x.id]));
